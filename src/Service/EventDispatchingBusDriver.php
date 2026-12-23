@@ -2,6 +2,7 @@
 
 namespace Bref\Symfony\Messenger\Service;
 
+use Psr\Container\ContainerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Messenger\Envelope;
@@ -12,6 +13,7 @@ use Symfony\Component\Messenger\Exception\HandlerFailedException;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\ConsumedByWorkerStamp;
 use Symfony\Component\Messenger\Stamp\ReceivedStamp;
+use Throwable;
 
 /**
  * A bus driver that dispatches the same worker events as Symfony's
@@ -28,45 +30,69 @@ final class EventDispatchingBusDriver implements BusDriver
     private $logger;
     /** @var EventDispatcherInterface */
     private $eventDispatcher;
+    /** @var ContainerInterface|null */
+    private $failureTransports;
 
-    public function __construct(LoggerInterface $logger, EventDispatcherInterface $eventDispatcher)
+    /**
+     * @param ContainerInterface|null $failureTransports The failure transports, indexed by the name of the transports that use them.
+     */
+    public function __construct(LoggerInterface $logger, EventDispatcherInterface $eventDispatcher, ?ContainerInterface $failureTransports = null)
     {
         $this->logger = $logger;
         $this->eventDispatcher = $eventDispatcher;
+        $this->failureTransports = $failureTransports;
     }
 
+    /**
+     * @throws Throwable When the message failed, and Symfony neither retries it nor sends it to a failure transport.
+     */
     public function putEnvelopeOnBus(MessageBusInterface $bus, Envelope $envelope, string $transportName): ?Envelope
     {
+        $receivedEvent = new WorkerMessageReceivedEvent($envelope, $transportName);
+        $this->eventDispatcher->dispatch($receivedEvent);
+        $envelope = $receivedEvent->getEnvelope();
+
+        if (! $receivedEvent->shouldHandle()) {
+            return null;
+        }
+
         try {
-            $event = new WorkerMessageReceivedEvent($envelope, $transportName);
-            $this->eventDispatcher->dispatch($event);
-            $envelope = $event->getEnvelope();
-
-            if (! $event->shouldHandle()) {
-                return null;
+            $envelope = $bus->dispatch($envelope->with(new ReceivedStamp($transportName), new ConsumedByWorkerStamp));
+        } catch (Throwable $e) {
+            // Knows which handlers succeeded: a retry does not run them again
+            if ($e instanceof HandlerFailedException) {
+                $envelope = $e->getEnvelope();
             }
 
-            $envelope = $envelope->with(new ReceivedStamp($transportName), new ConsumedByWorkerStamp);
-            $envelope = $bus->dispatch($envelope);
+            $failedEvent = new WorkerMessageFailedEvent($envelope, $transportName, $e);
+            $this->eventDispatcher->dispatch($failedEvent);
 
-            $this->eventDispatcher->dispatch(new WorkerMessageHandledEvent($envelope, $transportName));
+            // Symfony sent the message again, to this transport or to the failure transport: this one is done.
+            // Throwing would make AWS deliver it a second time.
+            if ($failedEvent->willRetry() || ($this->failureTransports && $this->failureTransports->has($transportName))) {
+                return $failedEvent->getEnvelope();
+            }
 
-            $message = $envelope->getMessage();
-            $this->logger->info('{class} was handled successfully.', [
-                'class' => get_class($message),
-                'message' => $message,
-                'transport' => $transportName,
-            ]);
-
-            return $envelope;
-        } catch (HandlerFailedException $e) {
             while ($e instanceof HandlerFailedException) {
-                $e = $e->getPrevious() ?? $e;
+                $previous = $e->getPrevious();
+                if (! $previous) {
+                    break;
+                }
+                $e = $previous;
             }
-
-            $this->eventDispatcher->dispatch(new WorkerMessageFailedEvent($envelope, $transportName, $e));
 
             throw $e;
         }
+
+        $this->eventDispatcher->dispatch(new WorkerMessageHandledEvent($envelope, $transportName));
+
+        $message = $envelope->getMessage();
+        $this->logger->info('{class} was handled successfully.', [
+            'class' => get_class($message),
+            'message' => $message,
+            'transport' => $transportName,
+        ]);
+
+        return $envelope;
     }
 }

@@ -1,11 +1,14 @@
-<?php
+<?php declare(strict_types=1);
+
 namespace Bref\Symfony\Messenger\Test\Unit\Service;
 
 use Bref\Symfony\Messenger\Service\EventDispatchingBusDriver;
 use PHPUnit\Framework\TestCase;
 use Prophecy\PhpUnit\ProphecyTrait;
 use Psr\Log\NullLogger;
+use RuntimeException;
 use stdClass;
+use Symfony\Component\DependencyInjection\ServiceLocator;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
@@ -97,8 +100,39 @@ final class EventDispatchingBusDriverTest extends TestCase
 
         $this->assertInstanceOf(WorkerMessageReceivedEvent::class, $this->dispatchedEvents[0]);
         $this->assertInstanceOf(WorkerMessageFailedEvent::class, $this->dispatchedEvents[1]);
-        $this->assertSame($failure, $this->dispatchedEvents[1]->getThrowable());
+        $throwable = $this->dispatchedEvents[1]->getThrowable();
+        // Like Symfony's worker: the listeners know which handlers failed
+        $this->assertInstanceOf(HandlerFailedException::class, $throwable);
+        $this->assertSame($failure, $throwable->getPrevious());
+        $this->assertNotNull($this->dispatchedEvents[1]->getEnvelope()->last(HandledStamp::class));
         $this->assertSame('async', $this->dispatchedEvents[1]->getReceiverName());
+    }
+
+    public function test_a_message_that_symfony_retries_is_acknowledged()
+    {
+        $this->eventDispatcher->addListener(WorkerMessageFailedEvent::class, function (WorkerMessageFailedEvent $event) {
+            $event->setForRetry();
+        });
+        $sut = new EventDispatchingBusDriver(new NullLogger, $this->eventDispatcher);
+        $envelope = new Envelope(new stdClass);
+        $this->messengerWillFailToConsumeOnTransport($envelope, 'async', new RuntimeException('boum'));
+
+        // No exception: SQS would deliver the message a second time
+        $sut->putEnvelopeOnBus($this->messengerBus->reveal(), $envelope, 'async');
+
+        $this->assertInstanceOf(WorkerMessageFailedEvent::class, $this->dispatchedEvents[1]);
+    }
+
+    public function test_a_message_sent_to_the_failure_transport_is_acknowledged()
+    {
+        $failureTransports = new ServiceLocator(['async' => fn () => new stdClass]);
+        $sut = new EventDispatchingBusDriver(new NullLogger, $this->eventDispatcher, $failureTransports);
+        $envelope = new Envelope(new stdClass);
+        $this->messengerWillFailToConsumeOnTransport($envelope, 'async', new RuntimeException('boum'));
+
+        $sut->putEnvelopeOnBus($this->messengerBus->reveal(), $envelope, 'async');
+
+        $this->assertInstanceOf(WorkerMessageFailedEvent::class, $this->dispatchedEvents[1]);
     }
 
     public function test_it_does_not_handle_the_message_when_a_listener_prevents_it()

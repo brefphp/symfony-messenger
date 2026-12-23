@@ -29,11 +29,14 @@ class BrefMessengerExtensionTest extends AbstractExtensionTestCase
     public function testPrependSetsMessengerTransportsParameter(
         array $existConfig,
         array $expectedTransportsParameter,
+        array $rootConfig = [],
     ): void {
         $container = self::createMock(ContainerBuilder::class);
         $container->method('getExtensionConfig')
-            ->with('framework')
-            ->willReturn($existConfig);
+            ->willReturnMap([
+                ['framework', $existConfig],
+                ['messenger', $rootConfig],
+            ]);
 
         $container->expects(self::once())
             ->method('setParameter')
@@ -60,6 +63,22 @@ class BrefMessengerExtensionTest extends AbstractExtensionTestCase
             ],
             'expectedTransportsParameter' => [
                 'async' => 'async://',
+            ],
+        ];
+
+        yield 'messenger config at the root' => [
+            'existConfig' => [
+                ['secret' => 'foo'],
+            ],
+            'expectedTransportsParameter' => [
+                'async' => 'async://',
+            ],
+            'rootConfig' => [
+                [
+                    'transports' => [
+                        'async' => 'async://',
+                    ],
+                ],
             ],
         ];
 

@@ -5,8 +5,8 @@ services:
             - '@logger'
     Bref\Symfony\Messenger\Service\EventDispatchingBusDriver:
         arguments:
-            - '@logger'
-            - '@event_dispatcher'
+            $logger: '@logger'
+            $eventDispatcher: '@event_dispatcher'
 
     Bref\Symfony\Messenger\Service\MessengerTransportConfiguration:
         arguments:

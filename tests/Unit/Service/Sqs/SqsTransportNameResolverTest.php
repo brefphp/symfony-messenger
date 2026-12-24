@@ -62,6 +62,45 @@ final class SqsTransportNameResolverTest extends TestCase
         self::assertEquals('async', ($transportNameResolver)($event));
     }
 
+    /** @dataProvider partitionQueueUrls */
+    public function test_resolves_queue_urls_in_other_partitions(string $url, string $arn): void
+    {
+        $resolver = new SqsTransportNameResolver(['async' => ['dsn' => $url]]);
+        $event = new SqsRecord(['eventSource' => 'aws:sqs', 'eventSourceARN' => $arn]);
+
+        self::assertSame('async', $resolver($event));
+    }
+
+    public static function partitionQueueUrls(): iterable
+    {
+        yield 'European Sovereign Cloud' => [
+            'https://sqs.eusc-de-east-1.amazonaws.eu/123456789012/orders.fifo?key=value',
+            'arn:aws-eusc:sqs:eusc-de-east-1:123456789012:orders.fifo',
+        ];
+        yield 'China' => [
+            'https://sqs.cn-north-1.amazonaws.com.cn/123456789012/orders',
+            'arn:aws-cn:sqs:cn-north-1:123456789012:orders',
+        ];
+        yield 'GovCloud' => [
+            'https://sqs.us-gov-west-1.amazonaws.com/123456789012/orders',
+            'arn:aws-us-gov:sqs:us-gov-west-1:123456789012:orders',
+        ];
+    }
+
+    public function test_does_not_match_a_queue_in_a_different_partition(): void
+    {
+        $resolver = new SqsTransportNameResolver([
+            'async' => 'https://sqs.cn-north-1.amazonaws.com.cn/123456789012/orders',
+        ]);
+        $event = new SqsRecord([
+            'eventSource' => 'aws:sqs',
+            'eventSourceARN' => 'arn:aws:sqs:cn-north-1:123456789012:orders',
+        ]);
+
+        $this->expectException(InvalidArgumentException::class);
+        $resolver($event);
+    }
+
     public function test_throws_exception_if_event_source_arn_does_not_exist(): void
     {
         $messengerTransportsConfiguration = [

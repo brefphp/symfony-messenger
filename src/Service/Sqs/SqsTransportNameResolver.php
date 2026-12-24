@@ -32,10 +32,15 @@ class SqsTransportNameResolver
             }
 
             // Rebuild SQS ARN from https://sqs.eu-west-3.amazonaws.com/0123456789/messages?key=value
-            if (preg_match('/^https:\/\/sqs\.([^.]+)\.amazonaws\.com\/([^\/]+)\/([^?]+)/', (string) $dsn, $matches)) {
-                $arn = 'arn:aws:sqs:' . $matches[1] . ':' . $matches[2] . ':' . $matches[3];
+            if (preg_match('~^https://sqs\.([^.]+)\.amazonaws\.(com|com\.cn|eu)/([^/]+)/([^?]+)~', (string) $dsn, $matches)) {
+                [, $region, $suffix, $account, $queue] = $matches;
+                $partition = match ($suffix) {
+                    'com.cn' => 'aws-cn',
+                    'eu' => 'aws-eusc',
+                    'com' => str_starts_with($region, 'us-gov-') ? 'aws-us-gov' : 'aws',
+                };
 
-                if ($eventSourceWithProtocol === 'sqs://' . $arn) {
+                if ($eventSourceArn === "arn:{$partition}:sqs:{$region}:{$account}:{$queue}") {
                     return $messengerTransport;
                 }
             }

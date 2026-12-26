@@ -1,0 +1,10 @@
+framework:
+    messenger:
+        failure_transport: failed
+        transports:
+            async: 'https://sqs.us-east-1.amazonaws.com/1234567890/bref-test?auto_setup=false'
+            failed: 'in-memory://'
+
+services:
+    Bref\Symfony\Messenger\Test\Resources\TestMessage\FailingMessageHandler:
+        tags: ['messenger.message_handler']

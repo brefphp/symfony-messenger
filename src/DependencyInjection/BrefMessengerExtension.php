@@ -18,19 +18,18 @@ class BrefMessengerExtension extends Extension implements PrependExtensionInterf
 
     public function prepend(ContainerBuilder $container): void
     {
-        $frameworkConfig = $container->getExtensionConfig('framework');
-        $messengerTransports = $this->getMessengerTransports($frameworkConfig);
+        $messengerConfigs = [
+            ...array_column($container->getExtensionConfig('framework'), 'messenger'),
+            // Since Symfony 8.2, Messenger can be configured with `messenger:` at the root
+            ...$container->getExtensionConfig('messenger'),
+        ];
 
-        $container->setParameter('messenger.transports', $messengerTransports);
+        $container->setParameter('messenger.transports', $this->getMessengerTransports($messengerConfigs));
     }
 
-    private function getMessengerTransports(array $frameworkConfig): array
+    private function getMessengerTransports(array $messengerConfigs): array
     {
-        $transportConfigs = array_column(
-            array_column($frameworkConfig, 'messenger'),
-            'transports',
-        );
-        $transportConfigs = array_filter($transportConfigs);
+        $transportConfigs = array_filter(array_column($messengerConfigs, 'transports'));
 
         if (empty($transportConfigs)) {
             return [];

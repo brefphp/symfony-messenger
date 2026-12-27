@@ -3,6 +3,7 @@
 namespace Bref\Symfony\Messenger\Test\Unit\DependencyInjection;
 
 use Bref\Symfony\Messenger\DependencyInjection\BrefMessengerExtension;
+use Bref\Symfony\Messenger\Service\EventDispatchingBusDriver;
 use Bref\Symfony\Messenger\Service\SimpleBusDriver;
 use Matthias\SymfonyDependencyInjectionTest\PhpUnit\AbstractExtensionTestCase;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -19,6 +20,7 @@ class BrefMessengerExtensionTest extends AbstractExtensionTestCase
         $this->load();
 
         $this->assertContainerBuilderHasService(SimpleBusDriver::class);
+        $this->assertContainerBuilderHasService(EventDispatchingBusDriver::class);
     }
 
     /**
@@ -27,11 +29,14 @@ class BrefMessengerExtensionTest extends AbstractExtensionTestCase
     public function testPrependSetsMessengerTransportsParameter(
         array $existConfig,
         array $expectedTransportsParameter,
+        array $rootConfig = [],
     ): void {
         $container = self::createMock(ContainerBuilder::class);
         $container->method('getExtensionConfig')
-            ->with('framework')
-            ->willReturn($existConfig);
+            ->willReturnMap([
+                ['framework', $existConfig],
+                ['messenger', $rootConfig],
+            ]);
 
         $container->expects(self::once())
             ->method('setParameter')
@@ -58,6 +63,22 @@ class BrefMessengerExtensionTest extends AbstractExtensionTestCase
             ],
             'expectedTransportsParameter' => [
                 'async' => 'async://',
+            ],
+        ];
+
+        yield 'messenger config at the root' => [
+            'existConfig' => [
+                ['secret' => 'foo'],
+            ],
+            'expectedTransportsParameter' => [
+                'async' => 'async://',
+            ],
+            'rootConfig' => [
+                [
+                    'transports' => [
+                        'async' => 'async://',
+                    ],
+                ],
             ],
         ];
 

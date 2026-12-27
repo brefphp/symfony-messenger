@@ -2,8 +2,14 @@
 
 namespace Bref\Symfony\Messenger;
 
+use Bref\Symfony\Messenger\DependencyInjection\SqsConsumerPass;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\HttpKernel\Bundle\Bundle;
 
 class BrefMessengerBundle extends Bundle
 {
+    public function build(ContainerBuilder $container): void
+    {
+        $container->addCompilerPass(new SqsConsumerPass);
+    }
 }

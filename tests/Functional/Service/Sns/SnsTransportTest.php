@@ -6,9 +6,12 @@ use AsyncAws\Core\Test\ResultMockFactory;
 use AsyncAws\Sns\Result\PublishResponse;
 use AsyncAws\Sns\ValueObject\MessageAttributeValue;
 use AsyncAws\Sns\SnsClient;
+use Bref\Context\Context;
+use Bref\Symfony\Messenger\Service\BusDriver;
 use Bref\Symfony\Messenger\Service\Sns\SnsFifoStamp;
 use Bref\Symfony\Messenger\Service\Sns\SnsTransport;
 use Bref\Symfony\Messenger\Service\Sns\SnsTransportFactory;
+use Bref\Symfony\Messenger\Service\Sqs\SqsConsumer;
 use Bref\Symfony\Messenger\Test\Functional\BaseFunctionalTest;
 use Bref\Symfony\Messenger\Test\Resources\TestMessage\TestMessage;
 use Nyholm\BundleTest\TestKernel;
@@ -168,6 +171,26 @@ class SnsTransportTest extends BaseFunctionalTest
         );
     }
 
+    public function testAggregatesHeadersWithAnAwsReservedPrefixWhateverTheirCase(): void
+    {
+        $reservedHeaders = ['AWS.foo' => 'a', 'aws.foo' => 'b', 'Amazon.foo' => 'c', 'amazon.foo' => 'd'];
+
+        $attributes = $this->publishWithHeaders($reservedHeaders);
+
+        $this->assertSame(['Headers', 'X-Symfony-Messenger'], array_keys($attributes));
+        $this->assertSame(json_encode($reservedHeaders), $attributes['X-Symfony-Messenger']->getStringValue());
+    }
+
+    public function testAggregatesHeadersWithAValueThatSnsRejects(): void
+    {
+        $headers = ['empty' => '', 'control' => "a\x1Fb", 'emoji' => '😀', 'array' => ['tenant' => 1]];
+
+        $attributes = $this->publishWithHeaders($headers);
+
+        $this->assertSame(['Headers', 'X-Symfony-Messenger'], array_keys($attributes));
+        $this->assertSame($headers, json_decode($attributes['X-Symfony-Messenger']->getStringValue(), true));
+    }
+
     public function testHeadersSurviveTheRoundTripThroughAnSqsSubscriber(): void
     {
         $headers = [
@@ -176,8 +199,12 @@ class SnsTransportTest extends BaseFunctionalTest
             'X-Message-Stamp-Symfony\\Component\\Messenger\\Stamp\\DelayStamp' => '[{"delay":1000}]',
         ];
 
+        $receivedHeaders = $this->consumeFromSqs($this->publishWithHeaders($headers));
+
+        // The attribute SnsConsumer reads is received as one more header.
+        unset($receivedHeaders['Headers']);
         // The aggregated headers come back first, so the order differs from the one that was published.
-        $this->assertEquals($headers, $this->readBackAsSqsConsumerWould($this->publishWithHeaders($headers)));
+        $this->assertEquals($headers, $receivedHeaders);
     }
 
     /**
@@ -213,33 +240,47 @@ class SnsTransportTest extends BaseFunctionalTest
     }
 
     /**
-     * Mirrors how SqsConsumer and Symfony's Amazon SQS transport rebuild the headers of a message
-     * that SNS delivered to a subscribed queue.
+     * Passes the attributes to SqsConsumer, like a queue subscribed to the topic with raw message delivery.
      *
      * @param array<string, MessageAttributeValue> $attributes
      *
-     * @return array<string, string>
+     * @return array<string, string> The headers given to the serializer.
      */
-    private function readBackAsSqsConsumerWould(array $attributes): array
+    private function consumeFromSqs(array $attributes): array
     {
-        $headers = [];
+        $receivedHeaders = [];
+        $serializer = $this->createMock(SerializerInterface::class);
+        $serializer->expects($this->once())
+            ->method('decode')
+            ->willReturnCallback(function (array $encodedEnvelope) use (&$receivedHeaders): Envelope {
+                $receivedHeaders = $encodedEnvelope['headers'];
 
-        if (isset($attributes['X-Symfony-Messenger']) && $attributes['X-Symfony-Messenger']->getDataType() === 'String') {
-            $headers = json_decode($attributes['X-Symfony-Messenger']->getStringValue(), true);
-            unset($attributes['X-Symfony-Messenger']);
-        }
+                return new Envelope(new TestMessage('hello'));
+            });
 
-        unset($attributes['Headers']);
+        $consumer = new SqsConsumer(
+            $this->createMock(BusDriver::class),
+            $this->createMock(MessageBusInterface::class),
+            $serializer,
+            'async'
+        );
+        $consumer->handle([
+            'Records' => [
+                [
+                    'messageId' => '1',
+                    'body' => 'hello',
+                    'attributes' => [],
+                    'messageAttributes' => array_map(static fn (MessageAttributeValue $attribute): array => [
+                        'stringValue' => $attribute->getStringValue(),
+                        'dataType' => $attribute->getDataType(),
+                    ], $attributes),
+                    'eventSource' => 'aws:sqs',
+                    'eventSourceARN' => 'arn:aws:sqs:us-east-1:1234567890:test',
+                ],
+            ],
+        ], new Context('', 0, '', ''));
 
-        foreach ($attributes as $name => $attribute) {
-            if ($attribute->getDataType() !== 'String') {
-                continue;
-            }
-
-            $headers[$name] = $attribute->getStringValue();
-        }
-
-        return $headers;
+        return $receivedHeaders;
     }
 }
 

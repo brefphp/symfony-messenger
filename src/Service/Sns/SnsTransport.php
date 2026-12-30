@@ -84,8 +84,8 @@ final class SnsTransport implements TransportInterface
 
     /**
      * Encodes the headers the way symfony/amazon-sqs-messenger writes them, so that a queue subscribed
-     * to this topic can be read by SqsConsumer or by Symfony's own Amazon SQS transport. Both of them
-     * ignore the aggregated "Headers" attribute SnsConsumer relies on.
+     * to this topic can be read by SqsConsumer or by Symfony's own Amazon SQS transport. For both of them,
+     * the aggregated "Headers" attribute SnsConsumer relies on is just one more header.
      *
      * @param array<string, mixed> $headers
      *
@@ -97,20 +97,13 @@ final class SnsTransport implements TransportInterface
         $specialHeaders = [];
 
         foreach ($headers as $name => $value) {
-            if (! is_scalar($value)) {
-                continue;
-            }
-
-            $value = (string) $value;
-
-            // SNS rejects an empty attribute value, so such a header can only travel inside the aggregate.
-            if ($value === '' || ! $this->isValidMessageAttributeName((string) $name)) {
+            // SNS rejects empty values, control characters and emojis: only send plain ASCII values as they are.
+            // The aggregate can contain anything because JSON escapes the other characters.
+            if (is_scalar($value) && preg_match('/^[\x20-\x7E]+$/D', (string) $value) && $this->isValidMessageAttributeName((string) $name)) {
+                $attributes[$name] = (string) $value;
+            } else {
                 $specialHeaders[$name] = $value;
-
-                continue;
             }
-
-            $attributes[$name] = $value;
         }
 
         if ($specialHeaders !== []) {
@@ -132,8 +125,8 @@ final class SnsTransport implements TransportInterface
             && strlen($name) <= 256
             && ! str_starts_with($name, '.')
             && ! str_ends_with($name, '.')
-            && ! str_starts_with($name, 'AWS.')
-            && ! str_starts_with($name, 'Amazon.')
+            && stripos($name, 'AWS.') !== 0
+            && stripos($name, 'Amazon.') !== 0
             && ! preg_match('/([^a-zA-Z0-9_\.-]+|\.\.)/', $name);
     }
 

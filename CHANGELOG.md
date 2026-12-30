@@ -16,7 +16,10 @@ Applications that register their own `SqsConsumer` keep it.
 Fixed the detection of SQS and SNS transports with Symfony 8.2 when Messenger is configured with
 `messenger:` at the root instead of `framework: messenger:`.
 
-Fixed: `SnsTransport` now writes the message headers the way `SqsConsumer` and Symfony's Amazon SQS transport read them, so a queue subscribed to an SNS topic can be consumed again. The aggregated `Headers` attribute `SnsConsumer` reads is published unchanged.
+Fixed: `SnsTransport` now also writes the message headers the way `SqsConsumer` and Symfony's Amazon SQS
+transport read them, so an SQS queue subscribed to an SNS topic can be consumed. The subscription must enable
+[raw message delivery](https://docs.aws.amazon.com/sns/latest/dg/sns-large-payload-raw-message-delivery.html)
+(`RawMessageDelivery: true`). The `Headers` attribute that `SnsConsumer` reads is published unchanged.
 
 ## 0.4.2
 
